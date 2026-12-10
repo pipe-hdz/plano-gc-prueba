@@ -39,7 +39,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--blu);outline-offset
 <header class="top">
   <h1>Plano GC v2 · prueba<small>Mina ficticia · datos inventados</small></h1>
   <button class="chip" id="off" aria-label="Uso sin señal">Sin descargar</button>
-  <div class="chip" id="gps">GPS apagado</div>
+  <button class="chip" id="gps" aria-label="Centrar en mi ubicación">GPS apagado</button>
 </header>
 <div class="alert" id="alert" data-lv="-1"><div class="lv" id="alv"></div><div><b id="atit">Cargando plano…</b><span id="asub">Descargando datos</span></div></div>
 
@@ -237,7 +237,7 @@ const vigentes=()=>D.recs.filter(r=>r.estado!=='cerrada');
 function evaluar(p){
   const [bz,bd,rj]=bancoDe(p);
   for(const e of D.exclusiones) if(inBB(p,e.bb)&&inPoly(p,e.pts)) return {lv:4,why:[e.nombre,e.nota],banco:bz,rajo:rj};
-  if(bz===null) return {lv:-1,why:['Fuera de los rajos'],banco:null,rajo:null};
+  if(bz===null){const near=D.rajos.map(r=>[r,Math.hypot(r.c[0]-p[0],r.c[1]-p[1])]).sort((a,b)=>a[1]-b[1])[0];const dk=near[1];return {lv:-1,why:['A '+(dk<1000?Math.round(dk)+' m':(dk/1000).toFixed(1)+' km')+' del centro del '+near[0].nombre],banco:null,rajo:null}}
   const rp=rampaDe(p);
   let lv=0,why=[];
   for(const z of D.poligonos) if(z.capa==='fallada'&&inBB(p,z.bb)&&inPoly(p,z.pts)){if(z.lv>lv)lv=z.lv;why.push(z.nombre)}
@@ -309,6 +309,9 @@ function paint(){
   if(pos){const [x,y]=S(pos[0],pos[1]);const ra=acc*view.s;
     if(ra>8){cx.beginPath();cx.arc(x,y,ra,0,7);cx.fillStyle='#2f6fd622';cx.fill();cx.strokeStyle='#2f6fd666';cx.lineWidth=1;cx.stroke()}
     cx.beginPath();cx.arc(x,y,9,0,7);cx.fillStyle='#2f6fd6';cx.fill();cx.lineWidth=3;cx.strokeStyle='#fff';cx.stroke()}
+  if(pos){const [x,y]=S(pos[0],pos[1]);if(x<12||y<112||x>W-12||y>H-30){const cx0=W/2,cy0=H/2,a=Math.atan2(y-cy0,x-cx0),r=Math.min(W,H)/2-34,ex=cx0+r*Math.cos(a),ey=cy0+r*Math.sin(a);
+    cx.save();cx.translate(ex,ey);cx.rotate(a);cx.beginPath();cx.moveTo(16,0);cx.lineTo(-10,-11);cx.lineTo(-10,11);cx.closePath();cx.fillStyle='#2f6fd6';cx.fill();cx.strokeStyle='#fff';cx.lineWidth=2.5;cx.stroke();cx.restore();
+    const dd=Math.hypot(pos[0]-view.x,pos[1]-view.y);cx.font='700 12px system-ui';cx.fillStyle='#2f6fd6';cx.textAlign='center';cx.fillText('Tú · '+(dd<1000?Math.round(dd)+' m':(dd/1000).toFixed(1)+' km'),ex-28*Math.cos(a),ey-28*Math.sin(a)+4);cx.textAlign='start'}}
   const m=[10,20,50,100,200,500,1000,2000].find(v=>v*view.s>70)||5000,L=m*view.s;
   cx.strokeStyle=ink;cx.fillStyle=ink;cx.lineWidth=2;cx.beginPath();cx.moveTo(14,H-16);cx.lineTo(14+L,H-16);cx.stroke();cx.font='600 11px system-ui';cx.fillText(m>=1000?m/1000+' km':m+' m',14,H-22);
   cx.beginPath();cx.moveTo(W-24,H-58);cx.lineTo(W-17,H-38);cx.lineTo(W-31,H-38);cx.closePath();cx.fill();cx.fillText('N',W-28,H-62);
@@ -348,6 +351,7 @@ function setPos(p,a){
   $('asub').textContent=(ev.why.length?ev.why.join(' · '):'Fuera de zonas especiales')+(cerca.length?' · '+cerca.length+' recomendación(es) a menos de 150 m':'')+(a>15?' · precisión ±'+Math.round(a)+' m':'');
   if(three)three.mark(); draw();
 }
+function centrarEnMi(){if(!pos)return;if(is3d&&three)three.focus(pos);else{view.x=pos[0];view.y=pos[1];view.s=Math.max(view.s,1.2);draw()}}
 function gps(t,c){const g=$('gps');g.textContent=t;g.className='chip '+c}
 $('bLoc').onclick=()=>{
   if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null;$('bLoc').setAttribute('aria-pressed','false');gps('GPS apagado','');return}
@@ -356,10 +360,11 @@ $('bLoc').onclick=()=>{
   try{watch=navigator.geolocation.watchPosition(g=>{
       $('bLoc').setAttribute('aria-pressed','true');gps('GPS ±'+Math.round(g.coords.accuracy)+' m','on');
       const p=toLocal(g.coords.latitude,g.coords.longitude);setPos(p,g.coords.accuracy);
-      if(!follow){follow=1;view.x=p[0];view.y=p[1];view.s=Math.max(view.s,1.2);draw()}
+      if(!follow){follow=1;centrarEnMi()}
     },err=>{watch=null;$('bLoc').setAttribute('aria-pressed','false');gps('GPS bloqueado','');toast(err.code===1?'Permiso de ubicación denegado: actívalo para esta página en Chrome. Mientras, usa «Simular».':'No se pudo obtener la ubicación ('+err.message+')')},{enableHighAccuracy:true,maximumAge:2000,timeout:25000});
   }catch(e){toast('El GPS no está disponible aquí. Usa «Simular».')}
 };
+$('gps').onclick=()=>{if(pos)centrarEnMi();else toast('Toca «Ubicarme» para activar el GPS')};
 $('bSim').onclick=()=>{
   const p=$('bSim').getAttribute('aria-pressed')==='true';mode=p?null:'sim';$('bSim').setAttribute('aria-pressed',String(!p));
   if(!p){if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null;$('bLoc').setAttribute('aria-pressed','false')}gps('Simulando','sim');$('hint').textContent='Simular: toca el plano donde «estás parado»'}
@@ -434,7 +439,7 @@ function init3d(){
   const zt=3200,EX=1.5;
   const V=(x,y,z)=>new T.Vector3(x,(z-zt)*EX,-y);
   let tgt=new T.Vector3(0,-400,0),rad=12000,th=0.35,ph=0.55;
-  const place=()=>{cam.position.set(tgt.x+rad*Math.sin(ph)*Math.sin(th),tgt.y+rad*Math.cos(ph),tgt.z+rad*Math.sin(ph)*Math.cos(th));cam.lookAt(tgt);ren.render(sc,cam)};
+  const place=()=>{cam.position.set(tgt.x+rad*Math.sin(ph)*Math.sin(th),tgt.y+rad*Math.cos(ph),tgt.z+rad*Math.sin(ph)*Math.cos(th));cam.lookAt(tgt);if(window.__gcMe)window.__gcMe();ren.render(sc,cam)};
   function lines(list,colOf,zf,closedOf){
     const byCol={};
     for(const l of list){const col=colOf(l);(byCol[col]=byCol[col]||[]);const arr=byCol[col];const pts=l.pts;const n=pts.length,cl=closedOf(l);
@@ -451,6 +456,7 @@ function init3d(){
     setPos(loc,4);
   }
   const zCache=new Map(); const zp=p=>{const k=Math.round(p[0]/10)+','+Math.round(p[1]/10);if(!zCache.has(k))zCache.set(k,zOf(p));return zCache.get(k)};
+  window.__gcMe=()=>{if(me){const s=Math.max(22,cam.position.distanceTo(me.position)*0.012);me.scale.set(s,s,s)}};
   const api={
     build(){while(grp.children.length)grp.remove(grp.children[0]);cones=[];
       const dark=document.documentElement.dataset.theme==='dark'||(document.documentElement.dataset.theme!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
@@ -466,9 +472,10 @@ function init3d(){
       for(const r of D.recs){if(r.estado==='cerrada'?!on.cerradas:!on.recs)continue;const m=new T.Mesh(new T.ConeGeometry(22,60,12),new T.MeshBasicMaterial({color:STC[r.estado]}));m.position.copy(V(r.pt[0],r.pt[1],r.banco)).add(new T.Vector3(0,40,0));m.rotation.x=Math.PI;m.userData.id=r.id;grp.add(m);cones.push(m)}
       me=null;api.mark();
     },
-    mark(){if(me){grp.remove(me);me=null}if(pos){me=new T.Mesh(new T.SphereGeometry(22,16,12),new T.MeshBasicMaterial({color:0x2f6fd6}));me.position.copy(V(pos[0],pos[1],zOf(pos))).add(new T.Vector3(0,22,0));grp.add(me)}ren.render(sc,cam)},
+    mark(){if(me){grp.remove(me);me=null}if(pos){me=new T.Mesh(new T.SphereGeometry(1,16,12),new T.MeshBasicMaterial({color:0x2f6fd6,depthTest:false}));me.renderOrder=9;me.position.copy(V(pos[0],pos[1],zOf(pos))).add(new T.Vector3(0,22,0));grp.add(me)}api.scaleMe();ren.render(sc,cam)},
+    scaleMe(){if(me){const s=Math.max(22,cam.position.distanceTo(me.position)*0.012);me.scale.set(s,s,s)}},
     center(id){const r=D.rajos.find(x=>x.id===id);if(r){tgt.set(r.c[0],(r.zbot+150-zt)*EX,-r.c[1]);rad=id==='S'?5200:3600}else{tgt.set(0,-400,0);rad=12000}place()},
-    focus(p){tgt.set(p[0],(zOf(p)-zt)*EX,-p[1]);rad=900;place()},
+    focus(p){tgt.set(p[0],(zOf(p)-zt)*EX,-p[1]);rad=Math.min(rad,1500);place()},
     resize(){const r=st.getBoundingClientRect();ren.setSize(r.width,r.height);cam.aspect=r.width/r.height;cam.updateProjectionMatrix();place()}
   };
   const P=new Map();let ld=0,mv=0;
