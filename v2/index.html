@@ -457,7 +457,7 @@ function init3d(){
       sc.background=new T.Color(dark?0x1d2125:0xeef1f3);
       if(on.topo){lines(D.lineas_dib.filter(l=>l.t==='c'),()=>dark?'#7b848c':'#6f7880',(l)=>l.z,()=>0);lines(D.lineas_dib.filter(l=>l.t==='p'),()=>dark?'#4a5157':'#b0b8be',(l)=>l.z,()=>0);
         const rz=[];for(const r of D.rampas){for(let i=1;i<r.pts.length;i++){const a=r.pts[i-1],b=r.pts[i];rz.push(a[0],(r.z[i-1]-zt)*EX+1,-a[1],b[0],(r.z[i]-zt)*EX+1,-b[1])}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(rz,3));grp.add(new T.LineSegments(g,new T.LineBasicMaterial({color:dark?0xd5dbe0:0x2a3036})))}
-      if(on.riesgo)lines(D.lineas.filter(l=>l.lv>0),l=>LVC[l.lv],(l)=>l.z+1.5,()=>0);
+      if(on.riesgo)lines(D.lineas,l=>LVC[l.lv],(l)=>l.z+1.5,()=>0);
       const zs=D.poligonos.filter(z=>z.capa==='caida'?on.caida:on.zonas);
       if(zs.length)lines(zs,z=>z.capa==='caida'?LVC[z.lv]:z.capa==='saturado'?(dark?'#aab3bb':'#4a5157'):'#e8251a',(l,p)=>zp(p)+4,()=>1);
       if(on.controles){lines(D.exclusiones,()=>'#7b2fd6',(l,p)=>zp(p)+5,()=>1);lines(D.pretiles,()=>'#1f4fd6',(l,p)=>zp(p)+4,()=>0);lines(D.cierres,()=>'#e016c8',(l,p)=>zp(p)+5,()=>0);
