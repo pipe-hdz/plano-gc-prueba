@@ -13,7 +13,7 @@
    PICTURE: el mapa ocupa toda la pantalla; el aviso de zona manda arriba
    COLOUR and TYPE: acero claro / noche, negro, rojo alarma; letra del sistema (funciona sin internet)
    LAYOUT: barra de estado, aviso, mapa con selector de rajo, botonera abajo; hojas que no tapan todo */
-:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--map:light-dark(#eef1f3,#1d2125);--ink:light-dark(#0f1215,#eef1f3);--mut:light-dark(#56606a,#9aa4ad);--line:light-dark(#b9c1c8,#363c42);--panel:light-dark(#ffffff,#24292e);--topo:light-dark(#a3acb4,#4f575e);--red:#e8251a;--org:#f08a00;--yel:#f2c500;--grn:#2e9e48;--blu:#2f6fd6}
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--map:light-dark(#eef1f3,#1d2125);--ink:light-dark(#0f1215,#eef1f3);--mut:light-dark(#56606a,#9aa4ad);--line:light-dark(#b9c1c8,#363c42);--panel:light-dark(#ffffff,#24292e);--topo:light-dark(#8e979f,#5d666e);--toe:light-dark(#c3c9ce,#3d444a);--ramp:light-dark(#dfe3e6,#2c3237);--red:#e8251a;--org:#f08a00;--yel:#f2c500;--grn:#2e9e48;--blu:#2f6fd6}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -201,8 +201,12 @@ const toLocal=(lat,lon)=>[(lon-LON0)*KX,(lat-LAT0)*KY];
 $('org').textContent=LAT0.toFixed(5)+', '+LON0.toFixed(5);
 const RN={}; D.rajos.forEach(r=>RN[r.id]=r.nombre);
 const bbox=pts=>{let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const [x,y] of pts){if(x<a)a=x;if(x>b)b=x;if(y<c)c=y;if(y>d)d=y}return [a,b,c,d]};
-for(const arr of [D.bancos,D.lineas,D.poligonos,D.exclusiones,D.pretiles]) for(const o of arr) o.bb=bbox(o.pts);
-const nSeg=D.bancos.reduce((s,b)=>s+b.pts.length,0)+D.lineas.reduce((s,l)=>s+l.pts.length,0);
+for(const r of D.rampas){r.pp=r.poly}
+for(const arr of [D.crestas,D.lineas_dib,D.lineas,D.poligonos,D.exclusiones,D.pretiles,D.rampas]) for(const o of arr) o.bb=bbox(o.pts||o.poly);
+for(const r of D.rampas) r.bbp=bbox(r.poly);
+const nSeg=D.lineas_dib.reduce((s,b)=>s+b.pts.length,0)+D.lineas.reduce((s,l)=>s+l.pts.length,0)+D.crestas.reduce((s,l)=>s+l.pts.length,0);
+const CR={};for(const c of D.crestas)(CR[c.rajo]=CR[c.rajo]||[]).push(c);for(const k in CR)CR[k].sort((a,b)=>b.z-a.z);
+const nBan=D.rajos.reduce((s,r)=>s+new Set(CR[r.id].map(c=>c.z)).size,0);
 
 const LAYERS=[['topo','Curvas por banco'],['riesgo','Líneas de riesgo'],['zonas','Zonas de riesgo'],['caida','Caída de roca'],['controles','Exclusión, pretiles, radares'],['recs','Recomendaciones vigentes'],['cerradas','Recomendaciones cerradas'],['dxf','DXF cargados']];
 const on=Object.assign({topo:1,riesgo:1,zonas:1,caida:1,controles:1,recs:1,cerradas:0,dxf:1},store.get('layers',{}));
@@ -213,12 +217,18 @@ const inPoly=(p,poly)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=
 const inBB=(p,bb,m=0)=>p[0]>=bb[0]-m&&p[0]<=bb[1]+m&&p[1]>=bb[2]-m&&p[1]<=bb[3]+m;
 const dSeg=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)};
 const dLine=(p,pts,closed)=>{let m=1e9;for(let i=1;i<pts.length;i++){const d=dSeg(p,pts[i-1],pts[i]);if(d<m)m=d}if(closed){const d=dSeg(p,pts[pts.length-1],pts[0]);if(d<m)m=d}return m};
-function bancoDe(p){let best=null,m=1e9;for(const b of D.bancos){if(!inBB(p,b.bb,400))continue;const d=dLine(p,b.pts,true);if(d<m){m=d;best=b}}return best?[best.z,m,best.rajo]:[null,1e9,null]}
-function zOf(p){const d=[];for(const b of D.bancos){if(!inBB(p,b.bb,600))continue;d.push([dLine(p,b.pts,true),b.z])}if(d.length<2)return d.length?d[0][1]:D.rajos[0].ztop;d.sort((a,b)=>a[0]-b[0]);const [a,b]=d;return (a[1]*b[0]+b[1]*a[0])/(a[0]+b[0]||1)}
+function bancoDe(p){
+  // la cresta mas profunda que te contiene: estas en la berma/piso de ese banco (cota de cresta - 15)
+  for(const rid in CR){let deep=null;for(const c of CR[rid]){if(deep!==null&&c.z<deep-0.1&&!(inBB(p,c.bb)))continue;if(inBB(p,c.bb)&&inPoly(p,c.pts)){if(deep===null||c.z<deep)deep=c.z}}
+    if(deep!==null)return [deep-D.dz,0,rid]}
+  return [null,1e9,null]}
+function rampaDe(p){for(const r of D.rampas){if(!inBB(p,r.bbp))continue;if(inPoly(p,r.poly)){let bi=0,bd=1e9;r.pts.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<bd){bd=d;bi=i}});return {r,z:r.z[bi]}}}return null}
+function zOf(p){const rp=rampaDe(p);if(rp)return rp.z;const [z]=bancoDe(p);return z===null?D.rajos[0].ztop:z}
 const vigentes=()=>D.recs.filter(r=>r.estado!=='cerrada');
 function evaluar(p){
   const [bz,bd,rj]=bancoDe(p);
-  if(bz===null||bd>300) return {lv:-1,why:['Fuera de los rajos'],banco:null,rajo:null};
+  if(bz===null) return {lv:-1,why:['Fuera de los rajos'],banco:null,rajo:null};
+  const rp=rampaDe(p);
   for(const e of D.exclusiones) if(inBB(p,e.bb)&&inPoly(p,e.pts)) return {lv:4,why:[e.nombre],banco:bz,rajo:rj};
   let lv=0,why=[];
   for(const z of D.poligonos) if(z.capa==='riesgo'&&inBB(p,z.bb)&&inPoly(p,z.pts)){if(z.lv>lv)lv=z.lv;why.push(z.nombre)}
@@ -226,13 +236,14 @@ function evaluar(p){
   let near=null,nd=1e9;
   for(const l of D.lineas.concat(loaded.filter(l=>l.lv!=null))){if(l.bb&&!inBB(p,l.bb,25))continue;const d=dLine(p,l.pts);if(d<nd){nd=d;near=l}}
   if(near&&nd<20){if(near.lv>lv)lv=near.lv;why.push('a '+Math.round(nd)+' m de cresta nivel '+LVN[near.lv].toLowerCase())}
+  if(rp)why.unshift('En '+rp.r.nombre+' · cota '+Math.round(rp.z));
   return {lv,why,banco:bz,rajo:rj};
 }
 
 /* ---------- 2D ---------- */
 const st=$('stage'), cv=$('c2'), cx=cv.getContext('2d');
 let W=0,H=0,dpr=1, view=store.get('view',null), pit=store.get('pit','*');
-function fitTo(id){const pts=[];for(const b of D.bancos)if(id==='*'||b.rajo===id)pts.push([b.bb[0],b.bb[2]],[b.bb[1],b.bb[3]]);const [a,b,c,d]=bbox(pts);view={x:(a+b)/2,y:(c+d)/2,s:Math.min(W/(b-a),H/(d-c))*0.88};store.set('view',view)}
+function fitTo(id){const pts=[];for(const b of D.crestas)if(id==='*'||b.rajo===id)pts.push([b.bb[0],b.bb[2]],[b.bb[1],b.bb[3]]);const [a,b,c,d]=bbox(pts);view={x:(a+b)/2,y:(c+d)/2,s:Math.min(W/(b-a),H/(d-c))*0.88};store.set('view',view)}
 const S=(x,y)=>[W/2+(x-view.x)*view.s,H/2-(y-view.y)*view.s];
 const Wd=(sx,sy)=>[view.x+(sx-W/2)/view.s,view.y-(sy-H/2)/view.s];
 const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
@@ -249,8 +260,13 @@ function paint(){
   const a=Wd(0,0),b=Wd(W,H); VB=[a[0],b[0],b[1],a[1]];
   const ink=css('--ink'); let nd=0;
   for(const z of D.poligonos){ if(!(z.capa==='caida'?on.caida:on.zonas)||!vis(z.bb))continue; path(z.pts,1); cx.fillStyle=LVC[z.lv]+(z.capa==='caida'?'30':'2a'); cx.fill(); cx.setLineDash(z.capa==='caida'?[2,4]:[8,5]); cx.strokeStyle=LVC[z.lv]; cx.lineWidth=z.capa==='caida'?1.5:2; cx.stroke(); cx.setLineDash([]) }
-  if(on.topo){cx.strokeStyle=css('--topo');cx.lineWidth=view.s>0.3?1:0.6;cx.fillStyle=css('--mut');cx.font='500 11px system-ui';
-    D.bancos.forEach((b,i)=>{if(!vis(b.bb))return;path(b.pts,1);cx.stroke();nd++;if(view.s>0.35&&(view.s>0.9||b.z%60===0)){const p=b.pts[(i*23)%b.pts.length];const [x,y]=S(p[0],p[1]);cx.fillText(b.z,x+3,y-3)}})}
+  if(on.topo){
+    for(const r of D.rampas){if(!vis(r.bbp))continue;path(r.poly,1);cx.fillStyle=css('--ramp');cx.fill();cx.strokeStyle=css('--topo');cx.lineWidth=1;cx.stroke()}
+    const tc=css('--topo'),tp=css('--toe');cx.fillStyle=css('--mut');cx.font='500 11px system-ui';
+    for(const t of ['p','c'])D.lineas_dib.forEach((b,i)=>{if(b.t!==t||!vis(b.bb))return;if(t==='p'&&view.s<0.25)return;cx.strokeStyle=t==='c'?tc:tp;cx.lineWidth=t==='c'?(view.s>0.3?1.1:0.6):0.8;path(b.pts);cx.stroke();nd++;
+      if(t==='c'&&b.pts.length>30&&view.s>0.35&&(view.s>0.9||b.z%60===0)){const p=b.pts[(i*23)%b.pts.length];const [x,y]=S(p[0],p[1]);cx.fillText(b.z,x+3,y-3)}})
+    if(view.s>0.25){cx.font='600 11px system-ui';cx.fillStyle=css('--ink');for(const r of D.rampas){const p=r.pts[Math.floor(r.pts.length*0.15)];const [x,y]=S(p[0],p[1]);cx.fillText(r.id,x+6,y)}}
+  }
   if(on.riesgo){cx.lineCap='round';const lw=Math.max(1.4,Math.min(6,view.s*4));for(const lv of [0,1,2,3])for(const l of D.lineas){if(l.lv!==lv||!vis(l.bb))continue;if(lv===0&&view.s<0.12)continue;cx.lineWidth=lv===0?Math.max(0.8,lw*0.45):lw;path(l.pts);cx.strokeStyle=LVC[l.lv];cx.stroke();nd++}}
   if(on.dxf) for(const l of loaded){path(l.pts,l.closed);cx.strokeStyle=l.lv==null?'#7a4fd6':LVC[l.lv];cx.lineWidth=l.lv==null?1:3;cx.stroke()}
   if(on.controles){
@@ -276,7 +292,7 @@ function paint(){
   const m=[10,20,50,100,200,500,1000,2000].find(v=>v*view.s>70)||5000,L=m*view.s;
   cx.strokeStyle=ink;cx.fillStyle=ink;cx.lineWidth=2;cx.beginPath();cx.moveTo(14,H-16);cx.lineTo(14+L,H-16);cx.stroke();cx.font='600 11px system-ui';cx.fillText(m>=1000?m/1000+' km':m+' m',14,H-22);
   cx.beginPath();cx.moveTo(W-24,H-58);cx.lineTo(W-17,H-38);cx.lineTo(W-31,H-38);cx.closePath();cx.fill();cx.fillText('N',W-28,H-62);
-  $('perf').textContent=`${D.bancos.length} bancos · ${D.lineas.length} tramos · ${(nSeg/1000).toFixed(0)}k puntos · dibujo ${Math.round(performance.now()-t0)} ms`;
+  $('perf').textContent=`${nBan} bancos · ${D.lineas.length} tramos · ${(nSeg/1000).toFixed(0)}k puntos · dibujo ${Math.round(performance.now()-t0)} ms`;
 }
 function resize(){const r=st.getBoundingClientRect();W=r.width;H=r.height;dpr=window.devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;if(!view)fitTo(pit);paint();if(three)three.resize()}
 const ro=new ResizeObserver(resize); ro.observe(st);
@@ -300,7 +316,7 @@ function tap(sx,sy){
   const hits=[];
   if(on.controles)for(const e of D.exclusiones)if(inBB(w,e.bb)&&inPoly(w,e.pts))hits.push(e.nombre+' · '+e.nota);
   for(const z of D.poligonos)if((z.capa==='caida'?on.caida:on.zonas)&&inBB(w,z.bb)&&inPoly(w,z.pts))hits.push(z.nombre+' · '+z.nota);
-  const [bz,bd,rj]=bancoDe(w); toast((hits.length?hits.join(' — '):'Sin zona especial')+(bz&&bd<300?' · '+RN[rj]+' banco '+bz:''));
+  const [bz,bd,rj]=bancoDe(w); const rp=rampaDe(w); if(rp)hits.unshift(rp.r.nombre+' · cota '+Math.round(rp.z)); toast((hits.length?hits.join(' — '):'Sin zona especial')+(bz?' · '+RN[rj]+' banco '+bz:' · fuera de los rajos'));
 }
 
 /* ---------- ubicación ---------- */
@@ -419,8 +435,9 @@ function init3d(){
     build(){while(grp.children.length)grp.remove(grp.children[0]);cones=[];
       const dark=document.documentElement.dataset.theme==='dark'||(document.documentElement.dataset.theme!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
       sc.background=new T.Color(dark?0x1d2125:0xeef1f3);
-      if(on.topo)lines(D.bancos,()=>dark?'#4f575e':'#a3acb4',(l)=>l.z,()=>1);
-      if(on.riesgo)lines(D.lineas.filter(l=>l.lv>0),l=>LVC[l.lv],(l)=>l.z+2,()=>0);
+      if(on.topo){lines(D.lineas_dib.filter(l=>l.t==='c'),()=>dark?'#7b848c':'#6f7880',(l)=>l.z,()=>0);lines(D.lineas_dib.filter(l=>l.t==='p'),()=>dark?'#4a5157':'#b0b8be',(l)=>l.z,()=>0);
+        const rz=[];for(const r of D.rampas){for(let i=1;i<r.pts.length;i++){const a=r.pts[i-1],b=r.pts[i];rz.push(a[0],(r.z[i-1]-zt)*EX+1,-a[1],b[0],(r.z[i]-zt)*EX+1,-b[1])}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(rz,3));grp.add(new T.LineSegments(g,new T.LineBasicMaterial({color:dark?0xd5dbe0:0x2a3036})))}
+      if(on.riesgo)lines(D.lineas.filter(l=>l.lv>0),l=>LVC[l.lv],(l)=>l.z+1.5,()=>0);
       const zs=D.poligonos.filter(z=>z.capa==='caida'?on.caida:on.zonas);
       if(zs.length)lines(zs,z=>LVC[z.lv],(l,p)=>zp(p)+4,()=>1);
       if(on.controles){lines(D.exclusiones,()=>'#e8251a',(l,p)=>zp(p)+5,()=>1);lines(D.pretiles,()=>'#2f6fd6',(l,p)=>zp(p)+4,()=>0);
