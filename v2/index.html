@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#0f1215">
+<title>Plano GC v2 · prueba</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+/* VOICE: sala de control en terreno: corto, claro, sin adornos
+   IDEA: el plano impreso de riesgo, vuelto un tablero vivo que sabe dónde estás, con o sin señal
+   PICTURE: el mapa ocupa toda la pantalla; el aviso de zona manda arriba
+   COLOUR and TYPE: acero claro / noche, negro, rojo alarma; letra del sistema (funciona sin internet)
+   LAYOUT: barra de estado, aviso, mapa con selector de rajo, botonera abajo; hojas que no tapan todo */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--map:light-dark(#eef1f3,#1d2125);--ink:light-dark(#0f1215,#eef1f3);--mut:light-dark(#56606a,#9aa4ad);--line:light-dark(#b9c1c8,#363c42);--panel:light-dark(#ffffff,#24292e);--topo:light-dark(#a3acb4,#4f575e);--red:#e8251a;--org:#f08a00;--yel:#f2c500;--grn:#2e9e48;--blu:#2f6fd6}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid var(--blu);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0f1215;color:#eef1f3}
+.top h1{font:700 16.5px/1.1 system-ui,sans-serif;margin:0;flex:1}
+.top small{display:block;font:500 11.5px system-ui;color:#9aa4ad;margin-top:2px}
+.chip{font-size:12px;padding:5px 9px;border-radius:99px;background:#2a3036;white-space:nowrap;border:0;color:#eef1f3}
+.chip.on{background:#1f5c33}.chip.sim{background:#5a4a12}.chip.off{background:#7a2a20}
+.alert{display:flex;align-items:center;gap:12px;padding:9px 12px;color:#fff;background:#3b444c;min-height:58px}
+.alert b{font:700 18px/1.15 system-ui,sans-serif;display:block}
+.alert span{font-size:13px;opacity:.92}
+.alert .lv{width:34px;height:34px;border-radius:8px;flex:none;border:2px solid #fff6}
+.alert[data-lv="0"]{background:#1f6e33}.alert[data-lv="1"]{background:#8a6d00}.alert[data-lv="2"]{background:#b45f00}.alert[data-lv="3"],.alert[data-lv="4"]{background:var(--red)}
+</style>
+<header class="top">
+  <h1>Plano GC v2 · prueba<small>Mina ficticia · datos inventados</small></h1>
+  <button class="chip" id="off" aria-label="Uso sin señal">Sin descargar</button>
+  <div class="chip" id="gps">GPS apagado</div>
+</header>
+<div class="alert" id="alert" data-lv="-1"><div class="lv" id="alv"></div><div><b id="atit">Cargando plano…</b><span id="asub">Descargando datos</span></div></div>
+
+<style>
+.stage{position:relative;flex:1;background:var(--map);overflow:hidden;touch-action:none}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#v3{display:none;position:absolute;inset:0}
+.seg{position:absolute;left:10px;top:10px;display:flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;z-index:2}
+.seg button{border:0;background:none;padding:0 14px;min-height:40px;font-weight:600;font-size:13.5px}
+.seg button[aria-pressed=true]{background:#0f1215;color:#fff}
+.hint{position:absolute;left:10px;top:58px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:12px;color:var(--mut);max-width:62%}
+.legend{position:absolute;right:10px;top:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:12px;display:grid;gap:3px}
+.legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+.perf{position:absolute;right:10px;bottom:10px;font-size:11px;color:var(--mut);background:var(--panel);border-radius:6px;padding:2px 6px;opacity:.85}
+.toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:#0f1215;color:#fff;padding:8px 12px;border-radius:8px;font-size:13px;max-width:92%;display:none;z-index:3}
+.load{position:absolute;inset:0;display:grid;place-items:center;background:var(--map);z-index:4}
+.load div{width:min(260px,70%);text-align:center;font-size:13px;color:var(--mut)}
+.bar0{height:8px;border-radius:9px;background:var(--line);overflow:hidden;margin-top:8px}.bar0 i{display:block;height:100%;width:0;background:var(--blu)}
+</style>
+<main class="stage" id="stage">
+  <canvas id="c2"></canvas>
+  <div id="v3"></div>
+  <div class="seg" id="seg" role="group" aria-label="Rajo"><button data-p="S" aria-pressed="false">Sur</button><button data-p="N" aria-pressed="false">Norte</button><button data-p="*" aria-pressed="true">Todo</button></div>
+  <div class="hint" id="hint">Arrastra para mover · pellizca para zoom</div>
+  <div class="legend" aria-label="Leyenda">
+    <div><i style="background:var(--grn)"></i>Bajo</div><div><i style="background:var(--yel)"></i>Moderado</div>
+    <div><i style="background:var(--org)"></i>Alto</div><div><i style="background:var(--red)"></i>Muy alto</div>
+  </div>
+  <div class="perf" id="perf"></div>
+  <div class="toast" id="toast"></div>
+  <div class="load" id="load"><div>Cargando el plano<div class="bar0"><i id="lbar"></i></div><span id="ltxt"></span></div></div>
+</main>
+
+<style>
+.bar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:8px;background:var(--bg);border-top:1px solid var(--line)}
+.bar button{min-height:52px;border:1px solid var(--line);background:var(--panel);border-radius:10px;font-size:13px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative}
+.bar button[aria-pressed=true]{background:#0f1215;color:#fff;border-color:#0f1215}
+.bar svg{width:20px;height:20px}
+.badge{position:absolute;top:4px;right:6px;background:var(--red);color:#fff;font-size:11px;border-radius:99px;padding:0 6px;line-height:17px}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:48vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -8px 24px #0004;padding:14px 16px 18px;transform:translateY(105%);transition:transform .2s;z-index:5}
+.sheet.open{transform:none}
+.sheet h2{font:700 18px/1.2 system-ui,sans-serif;margin:0 0 8px;padding-right:40px}
+.x{position:absolute;right:10px;top:8px;width:40px;height:40px;border:0;background:none;font-size:22px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-height:42px;padding:0 13px;border-radius:99px;border:1px solid var(--line);background:none;font-weight:600;font-size:13.5px}
+.chips button[aria-pressed=true]{background:#0f1215;color:#fff}
+.rec{display:grid;grid-template-columns:14px 1fr;gap:10px;padding:10px 0;border-top:1px solid var(--line);text-align:left;width:100%;background:none;border-left:0;border-right:0;border-bottom:0}
+.dot{width:14px;height:14px;border-radius:50%;margin-top:4px;display:inline-block}
+.meta{font-size:12.5px;color:var(--mut)}
+.warn{display:inline-block;background:var(--red);color:#fff;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:600;margin-left:4px}
+dl{display:grid;grid-template-columns:8.5em 1fr;gap:4px 10px;margin:8px 0;font-size:14px}dt{color:var(--mut)}dd{margin:0;font-weight:500}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 16px;border-radius:10px;background:#0f1215;color:#fff;text-decoration:none;font-weight:600;border:0;margin:6px 8px 0 0}
+.btn.alt{background:none;color:var(--ink);border:1px solid var(--line)}
+.sec{font:600 12px system-ui;color:var(--mut);margin:14px 0 6px}
+.small{font-size:12.5px;color:var(--mut)}
+</style>
+<nav class="bar" aria-label="Acciones">
+  <button id="bLoc" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Ubicarme</button>
+  <button id="bSim" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Simular</button>
+  <button id="b3d" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/></svg><span id="l3d">Ver 3D</span></button>
+  <button id="bCap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>Capas</button>
+  <button id="bRec"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/></svg>Recom.<span class="badge" id="nRec"></span></button>
+</nav>
+
+<section class="sheet" id="shCap" aria-label="Capas">
+  <button class="x" data-close aria-label="Cerrar">×</button>
+  <h2>Capas</h2>
+  <div class="chips" id="chips"></div>
+  <div class="sec">Cargar tus propios DXF (se procesan en este equipo, no se suben a ningún lado)</div>
+  <label class="btn alt" for="fDxf">Elegir archivos DXF</label>
+  <input type="file" id="fDxf" accept=".dxf" multiple hidden>
+  <p class="small" id="dxfMsg">Capas con VERDE, AMARILLO, NARANJO o ROJO en el nombre se pintan por nivel; el resto como curvas.</p>
+  <div class="sec">Transformación de coordenadas</div>
+  <p class="small">Prueba: identidad. Coordenada local = metros desde el origen (Este, Norte). Origen: <span id="org"></span></p>
+</section>
+<section class="sheet" id="shRec" aria-label="Recomendaciones">
+  <button class="x" data-close aria-label="Cerrar">×</button>
+  <h2>Recomendaciones</h2>
+  <div class="chips" id="fil"></div>
+  <div id="recList"></div>
+</section>
+<section class="sheet" id="shDet" aria-label="Detalle">
+  <button class="x" data-close aria-label="Cerrar">×</button>
+  <div id="det"></div>
+</section>
+<section class="sheet" id="shOff" aria-label="Uso sin señal">
+  <button class="x" data-close aria-label="Cerrar">×</button>
+  <h2>Usar sin señal</h2>
+  <p class="small" id="offTxt">Descarga el plano, los PDFs y el 3D a este celular. Después funciona aunque no haya internet; el GPS no necesita señal.</p>
+  <div class="bar0" style="margin:10px 0"><i id="obar"></i></div>
+  <p class="small" id="offProg"></p>
+  <button class="btn" id="bDown">Descargar todo</button>
+  <button class="btn alt" id="bDel">Borrar descarga</button>
+  <p class="small">Tip: en Chrome, menú ⋮ → «Agregar a pantalla principal» para abrirla como app.</p>
+</section>
+
+<script src="three.min.js" defer></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LVC = ['#2e9e48','#f2c500','#f08a00','#e8251a'];
+const LVN = ['BAJO','MODERADO','ALTO','MUY ALTO','EXCLUSIÓN'];
+const STC = {'abierta':'#e8251a','en ejecución':'#f08a00','permanente':'#2f6fd6','cerrada':'#8b959e'};
+const today = (()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate());})();
+const pd = s => {const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);};
+const daysTo = s => Math.round((pd(s)-today)/864e5);
+const store = {get(k,d){try{const v=localStorage.getItem('gc2_'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('gc2_'+k,JSON.stringify(v))}catch(e){}}};
+function openSheet(id){for(const s of document.querySelectorAll('.sheet'))s.classList.toggle('open',s.id===id)}
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.sheet').classList.remove('open'));
+let tt; function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(tt);tt=setTimeout(()=>e.style.display='none',4500)}
+
+/* ---------- red y modo sin señal ---------- */
+const CACHE='gc-v2';
+function net(){ offState() }
+async function offState(){
+  let n=0; try{ if(window.caches){const c=await caches.open(CACHE);n=(await c.keys()).length} }catch(e){}
+  const meta=store.get('off',null);
+  if(!navigator.onLine){$('off').className='chip off';$('off').textContent=n?'Sin internet · descargado':'Sin internet'}
+  else {$('off').className='chip'+(meta&&n?' on':'');$('off').textContent=meta&&n?'Descargado ✓':'Sin descargar'}
+  $('offProg').textContent=meta&&n?`Descargado el ${meta.fecha} · ${meta.n} archivos · ${(meta.bytes/1048576).toFixed(1)} MB`:'Todavía no está descargado en este equipo.';
+}
+addEventListener('online',net); addEventListener('offline',net);
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}) }
+$('off').onclick=()=>{openSheet('shOff');offState()};
+$('bDown').onclick=async()=>{
+  if(!window.caches){toast('Este navegador no permite guardar para usar sin señal');return}
+  try{
+    if(navigator.storage&&navigator.storage.persist) navigator.storage.persist();
+    const list=await (await fetch('archivos.json',{cache:'no-store'})).json();
+    const c=await caches.open(CACHE); let bytes=0,i=0;
+    for(const f of list){
+      const r=await fetch(f,{cache:'reload'}); if(!r.ok) throw new Error(f);
+      const b=await r.clone().blob(); bytes+=b.size; await c.put(new Request(f,{}).url,r);
+      i++; $('obar').style.width=(i/list.length*100)+'%'; $('offProg').textContent=`Descargando ${i} de ${list.length}…`;
+    }
+    const d=new Date(); store.set('off',{fecha:d.toLocaleDateString('es-CL')+' '+d.toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'}),n:list.length,bytes});
+    toast('Listo: ya puedes usarlo sin señal'); offState();
+  }catch(e){toast('No se pudo terminar la descarga: revisa la señal e intenta de nuevo');$('offProg').textContent='Descarga incompleta ('+e.message+')'}
+};
+$('bDel').onclick=async()=>{try{await caches.delete(CACHE)}catch(e){} store.set('off',null); $('obar').style.width='0'; offState(); toast('Descarga borrada')};
+
+/* ---------- carga de datos con progreso ---------- */
+async function loadData(){
+  const r=await fetch('data.json'); const tot=+r.headers.get('Content-Length')||0;
+  if(!r.body||!r.body.getReader) return r.json();
+  const rd=r.body.getReader(); const parts=[]; let got=0;
+  for(;;){const {done,value}=await rd.read(); if(done)break; parts.push(value); got+=value.length;
+    $('ltxt').textContent=(got/1048576).toFixed(2)+' MB'+(tot?' de '+(tot/1048576).toFixed(2):''); if(tot)$('lbar').style.width=(got/tot*100)+'%'}
+  const all=new Uint8Array(got); let o=0; for(const p of parts){all.set(p,o);o+=p.length}
+  return JSON.parse(new TextDecoder().decode(all));
+}
+loadData().then(start).catch(e=>{$('ltxt').textContent='No se pudo cargar el plano. Revisa la señal o descárgalo para usar sin señal.';$('atit').textContent='Sin plano'});
+
+function start(D){
+$('load').style.display='none'; net();
+const LAT0=D.origen.lat, LON0=D.origen.lon, KX=111320*Math.cos(LAT0*Math.PI/180), KY=111320;
+const toLocal=(lat,lon)=>[(lon-LON0)*KX,(lat-LAT0)*KY];
+$('org').textContent=LAT0.toFixed(5)+', '+LON0.toFixed(5);
+const RN={}; D.rajos.forEach(r=>RN[r.id]=r.nombre);
+const bbox=pts=>{let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const [x,y] of pts){if(x<a)a=x;if(x>b)b=x;if(y<c)c=y;if(y>d)d=y}return [a,b,c,d]};
+for(const arr of [D.bancos,D.lineas,D.poligonos,D.exclusiones,D.pretiles]) for(const o of arr) o.bb=bbox(o.pts);
+const nSeg=D.bancos.reduce((s,b)=>s+b.pts.length,0)+D.lineas.reduce((s,l)=>s+l.pts.length,0);
+
+const LAYERS=[['topo','Curvas por banco'],['riesgo','Líneas de riesgo'],['zonas','Zonas de riesgo'],['caida','Caída de roca'],['controles','Exclusión, pretiles, radares'],['recs','Recomendaciones vigentes'],['cerradas','Recomendaciones cerradas'],['dxf','DXF cargados']];
+const on=Object.assign({topo:1,riesgo:1,zonas:1,caida:1,controles:1,recs:1,cerradas:0,dxf:1},store.get('layers',{}));
+let loaded=[], pos=null, acc=0, mode=null, watch=null, is3d=false, three=null, follow=0;
+
+/* geometría */
+const inPoly=(p,poly)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,yi]=poly[i],[xj,yj]=poly[j];if((yi>p[1])!==(yj>p[1])&&p[0]<(xj-xi)*(p[1]-yi)/(yj-yi)+xi)c=!c}return c};
+const inBB=(p,bb,m=0)=>p[0]>=bb[0]-m&&p[0]<=bb[1]+m&&p[1]>=bb[2]-m&&p[1]<=bb[3]+m;
+const dSeg=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)};
+const dLine=(p,pts,closed)=>{let m=1e9;for(let i=1;i<pts.length;i++){const d=dSeg(p,pts[i-1],pts[i]);if(d<m)m=d}if(closed){const d=dSeg(p,pts[pts.length-1],pts[0]);if(d<m)m=d}return m};
+function bancoDe(p){let best=null,m=1e9;for(const b of D.bancos){if(!inBB(p,b.bb,400))continue;const d=dLine(p,b.pts,true);if(d<m){m=d;best=b}}return best?[best.z,m,best.rajo]:[null,1e9,null]}
+function zOf(p){const d=[];for(const b of D.bancos){if(!inBB(p,b.bb,600))continue;d.push([dLine(p,b.pts,true),b.z])}if(d.length<2)return d.length?d[0][1]:D.rajos[0].ztop;d.sort((a,b)=>a[0]-b[0]);const [a,b]=d;return (a[1]*b[0]+b[1]*a[0])/(a[0]+b[0]||1)}
+const vigentes=()=>D.recs.filter(r=>r.estado!=='cerrada');
+function evaluar(p){
+  const [bz,bd,rj]=bancoDe(p);
+  if(bz===null||bd>300) return {lv:-1,why:['Fuera de los rajos'],banco:null,rajo:null};
+  for(const e of D.exclusiones) if(inBB(p,e.bb)&&inPoly(p,e.pts)) return {lv:4,why:[e.nombre],banco:bz,rajo:rj};
+  let lv=0,why=[];
+  for(const z of D.poligonos) if(z.capa==='riesgo'&&inBB(p,z.bb)&&inPoly(p,z.pts)){if(z.lv>lv)lv=z.lv;why.push(z.nombre)}
+  for(const z of D.poligonos) if(z.capa==='caida'&&inBB(p,z.bb)&&inPoly(p,z.pts)) why.push(z.nombre);
+  let near=null,nd=1e9;
+  for(const l of D.lineas.concat(loaded.filter(l=>l.lv!=null))){if(l.bb&&!inBB(p,l.bb,25))continue;const d=dLine(p,l.pts);if(d<nd){nd=d;near=l}}
+  if(near&&nd<20){if(near.lv>lv)lv=near.lv;why.push('a '+Math.round(nd)+' m de cresta nivel '+LVN[near.lv].toLowerCase())}
+  return {lv,why,banco:bz,rajo:rj};
+}
+
+/* ---------- 2D ---------- */
+const st=$('stage'), cv=$('c2'), cx=cv.getContext('2d');
+let W=0,H=0,dpr=1, view=store.get('view',null), pit=store.get('pit','*');
+function fitTo(id){const pts=[];for(const b of D.bancos)if(id==='*'||b.rajo===id)pts.push([b.bb[0],b.bb[2]],[b.bb[1],b.bb[3]]);const [a,b,c,d]=bbox(pts);view={x:(a+b)/2,y:(c+d)/2,s:Math.min(W/(b-a),H/(d-c))*0.88};store.set('view',view)}
+const S=(x,y)=>[W/2+(x-view.x)*view.s,H/2-(y-view.y)*view.s];
+const Wd=(sx,sy)=>[view.x+(sx-W/2)/view.s,view.y-(sy-H/2)/view.s];
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+const css=n=>{probe.style.color='var('+n+')';return getComputedStyle(probe).color};
+let hatch=null;
+function mkHatch(){const c=document.createElement('canvas');c.width=c.height=10;const g=c.getContext('2d');g.strokeStyle='#e8251a';g.lineWidth=2;g.beginPath();g.moveTo(0,10);g.lineTo(10,0);g.stroke();return cx.createPattern(c,'repeat')}
+let VB=[0,0,0,0];
+const vis=bb=>!(bb[1]<VB[0]||bb[0]>VB[1]||bb[3]<VB[2]||bb[2]>VB[3]);
+function path(pts,closed){cx.beginPath();const step=view.s<0.08?4:view.s<0.18?2:1;for(let i=0;i<pts.length;i+=step){const [x,y]=S(pts[i][0],pts[i][1]);i?cx.lineTo(x,y):cx.moveTo(x,y)}if(!closed){const p=pts[pts.length-1];const [x,y]=S(p[0],p[1]);cx.lineTo(x,y)}else cx.closePath()}
+let raf=0; const draw=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;paint()})};
+function paint(){
+  if(is3d)return; const t0=performance.now();
+  cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);
+  const a=Wd(0,0),b=Wd(W,H); VB=[a[0],b[0],b[1],a[1]];
+  const ink=css('--ink'); let nd=0;
+  for(const z of D.poligonos){ if(!(z.capa==='caida'?on.caida:on.zonas)||!vis(z.bb))continue; path(z.pts,1); cx.fillStyle=LVC[z.lv]+(z.capa==='caida'?'30':'2a'); cx.fill(); cx.setLineDash(z.capa==='caida'?[2,4]:[8,5]); cx.strokeStyle=LVC[z.lv]; cx.lineWidth=z.capa==='caida'?1.5:2; cx.stroke(); cx.setLineDash([]) }
+  if(on.topo){cx.strokeStyle=css('--topo');cx.lineWidth=view.s>0.3?1:0.6;cx.fillStyle=css('--mut');cx.font='500 11px system-ui';
+    D.bancos.forEach((b,i)=>{if(!vis(b.bb))return;path(b.pts,1);cx.stroke();nd++;if(view.s>0.35&&(view.s>0.9||b.z%60===0)){const p=b.pts[(i*23)%b.pts.length];const [x,y]=S(p[0],p[1]);cx.fillText(b.z,x+3,y-3)}})}
+  if(on.riesgo){cx.lineCap='round';const lw=Math.max(1.4,Math.min(6,view.s*4));for(const lv of [0,1,2,3])for(const l of D.lineas){if(l.lv!==lv||!vis(l.bb))continue;if(lv===0&&view.s<0.12)continue;cx.lineWidth=lv===0?Math.max(0.8,lw*0.45):lw;path(l.pts);cx.strokeStyle=LVC[l.lv];cx.stroke();nd++}}
+  if(on.dxf) for(const l of loaded){path(l.pts,l.closed);cx.strokeStyle=l.lv==null?'#7a4fd6':LVC[l.lv];cx.lineWidth=l.lv==null?1:3;cx.stroke()}
+  if(on.controles){
+    hatch=hatch||mkHatch();
+    for(const e of D.exclusiones){if(!vis(e.bb))continue;path(e.pts,1);cx.fillStyle=hatch;cx.fill();cx.strokeStyle='#e8251a';cx.lineWidth=2.5;cx.stroke()}
+    for(const p of D.pretiles){if(!vis(p.bb))continue;path(p.pts);cx.setLineDash([10,6]);cx.strokeStyle='#2f6fd6';cx.lineWidth=3;cx.stroke();cx.setLineDash([])}
+    cx.font='600 11px system-ui';
+    for(const r of D.radares){const [rx,ry]=S(...r.pt);cx.fillStyle=ink;cx.beginPath();cx.moveTo(rx,ry-10);cx.lineTo(rx+8,ry+6);cx.lineTo(rx-8,ry+6);cx.closePath();cx.fill();if(view.s>0.12)cx.fillText(r.id,rx+10,ry+4)}
+  }
+  const pr=view.s<0.12?0.7:1;
+  for(const r of D.recs){
+    if(r.estado==='cerrada'?!on.cerradas:!on.recs)continue;
+    const [x,y]=S(...r.pt); if(x<-30||y<-40||x>W+30||y>H+30)continue; const c=STC[r.estado];
+    cx.save();cx.translate(x,y);cx.scale(pr,pr);
+    cx.fillStyle=c;cx.strokeStyle='#fff';cx.lineWidth=2.5;cx.beginPath();cx.moveTo(0,0);cx.lineTo(-11,-18);cx.arc(0,-22,12,Math.PI*0.8,Math.PI*2.2);cx.closePath();cx.fill();cx.stroke();
+    cx.fillStyle='#fff';cx.font='700 13px system-ui';cx.textAlign='center';cx.fillText(r.estado==='cerrada'?'✓':'!',0,-17.5);cx.textAlign='start';
+    if(r.estado!=='cerrada'&&daysTo(r.vigencia)<=15){cx.fillStyle='#e8251a';cx.beginPath();cx.arc(11,-32,6,0,7);cx.fill()}
+    cx.restore();
+  }
+  if(pos){const [x,y]=S(pos[0],pos[1]);const ra=acc*view.s;
+    if(ra>8){cx.beginPath();cx.arc(x,y,ra,0,7);cx.fillStyle='#2f6fd622';cx.fill();cx.strokeStyle='#2f6fd666';cx.lineWidth=1;cx.stroke()}
+    cx.beginPath();cx.arc(x,y,9,0,7);cx.fillStyle='#2f6fd6';cx.fill();cx.lineWidth=3;cx.strokeStyle='#fff';cx.stroke()}
+  const m=[10,20,50,100,200,500,1000,2000].find(v=>v*view.s>70)||5000,L=m*view.s;
+  cx.strokeStyle=ink;cx.fillStyle=ink;cx.lineWidth=2;cx.beginPath();cx.moveTo(14,H-16);cx.lineTo(14+L,H-16);cx.stroke();cx.font='600 11px system-ui';cx.fillText(m>=1000?m/1000+' km':m+' m',14,H-22);
+  cx.beginPath();cx.moveTo(W-24,H-58);cx.lineTo(W-17,H-38);cx.lineTo(W-31,H-38);cx.closePath();cx.fill();cx.fillText('N',W-28,H-62);
+  $('perf').textContent=`${D.bancos.length} bancos · ${D.lineas.length} tramos · ${(nSeg/1000).toFixed(0)}k puntos · dibujo ${Math.round(performance.now()-t0)} ms`;
+}
+function resize(){const r=st.getBoundingClientRect();W=r.width;H=r.height;dpr=window.devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;if(!view)fitTo(pit);paint();if(three)three.resize()}
+const ro=new ResizeObserver(resize); ro.observe(st);
+function setPit(id){pit=id;store.set('pit',id);$('seg').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p===id)));if(is3d&&three){three.center(id)}else{fitTo(id);draw()}}
+$('seg').querySelectorAll('button').forEach(b=>{b.onclick=()=>setPit(b.dataset.p);b.setAttribute('aria-pressed',String(b.dataset.p===pit))});
+
+const ptrs=new Map(); let moved=0,lastD=0;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);moved=0;lastD=0});
+cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;const prev=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);
+  if(ptrs.size===1){const dx=e.offsetX-prev[0],dy=e.offsetY-prev[1];moved+=Math.abs(dx)+Math.abs(dy);view.x-=dx/view.s;view.y+=dy/view.s}
+  else if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(lastD)zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/lastD);lastD=d;moved+=10}
+  draw()});
+const up=e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(ptrs.size<2)lastD=0;if(ptrs.size===0){store.set('view',view);if(moved<8)tap(e.offsetX,e.offsetY)}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',e=>ptrs.delete(e.pointerId));
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.offsetX,e.offsetY,e.deltaY<0?1.15:1/1.15);draw();store.set('view',view)},{passive:false});
+function zoomAt(sx,sy,f){const [wx,wy]=Wd(sx,sy);view.s=Math.max(0.03,Math.min(20,view.s*f));const [nx,ny]=Wd(sx,sy);view.x+=wx-nx;view.y+=wy-ny}
+function tap(sx,sy){
+  const pr=view.s<0.12?0.7:1;
+  for(const r of D.recs){if(r.estado==='cerrada'?!on.cerradas:!on.recs)continue;const [x,y]=S(...r.pt);if(Math.hypot(sx-x,sy-(y-20*pr))<24){openRec(r.id);return}}
+  const w=Wd(sx,sy); if(mode==='sim'){setPos(w,4);return}
+  const hits=[];
+  if(on.controles)for(const e of D.exclusiones)if(inBB(w,e.bb)&&inPoly(w,e.pts))hits.push(e.nombre+' · '+e.nota);
+  for(const z of D.poligonos)if((z.capa==='caida'?on.caida:on.zonas)&&inBB(w,z.bb)&&inPoly(w,z.pts))hits.push(z.nombre+' · '+z.nota);
+  const [bz,bd,rj]=bancoDe(w); toast((hits.length?hits.join(' — '):'Sin zona especial')+(bz&&bd<300?' · '+RN[rj]+' banco '+bz:''));
+}
+
+/* ---------- ubicación ---------- */
+function setPos(p,a){
+  pos=p;acc=a;const ev=evaluar(p);
+  $('alert').dataset.lv=ev.lv;$('alv').style.background=ev.lv<0?'transparent':ev.lv<4?LVC[ev.lv]:'repeating-linear-gradient(45deg,#fff 0 4px,#e8251a 4px 8px)';
+  $('atit').textContent=ev.lv<0?'Fuera de los rajos':(ev.lv===4?'ZONA DE EXCLUSIÓN':'Riesgo '+LVN[ev.lv])+' · '+RN[ev.rajo]+' · banco '+ev.banco;
+  const cerca=vigentes().map(r=>[r,Math.hypot(r.pt[0]-p[0],r.pt[1]-p[1])]).filter(x=>x[1]<150).sort((a,b)=>a[1]-b[1]);
+  $('asub').textContent=(ev.why.length?ev.why.join(' · '):'Fuera de zonas especiales')+(cerca.length?' · '+cerca.length+' recomendación(es) a menos de 150 m':'')+(a>15?' · precisión ±'+Math.round(a)+' m':'');
+  if(three)three.mark(); draw();
+}
+function gps(t,c){const g=$('gps');g.textContent=t;g.className='chip '+c}
+$('bLoc').onclick=()=>{
+  if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null;$('bLoc').setAttribute('aria-pressed','false');gps('GPS apagado','');return}
+  if(!navigator.geolocation){toast('Este navegador no entrega GPS');return}
+  mode='gps';$('bSim').setAttribute('aria-pressed','false');gps('Buscando señal GPS…','');follow=0;
+  try{watch=navigator.geolocation.watchPosition(g=>{
+      $('bLoc').setAttribute('aria-pressed','true');gps('GPS ±'+Math.round(g.coords.accuracy)+' m','on');
+      const p=toLocal(g.coords.latitude,g.coords.longitude);setPos(p,g.coords.accuracy);
+      if(!follow){follow=1;view.x=p[0];view.y=p[1];view.s=Math.max(view.s,1.2);draw()}
+    },err=>{watch=null;$('bLoc').setAttribute('aria-pressed','false');gps('GPS bloqueado','');toast(err.code===1?'Permiso de ubicación denegado: actívalo para esta página en Chrome. Mientras, usa «Simular».':'No se pudo obtener la ubicación ('+err.message+')')},{enableHighAccuracy:true,maximumAge:2000,timeout:25000});
+  }catch(e){toast('El GPS no está disponible aquí. Usa «Simular».')}
+};
+$('bSim').onclick=()=>{
+  const p=$('bSim').getAttribute('aria-pressed')==='true';mode=p?null:'sim';$('bSim').setAttribute('aria-pressed',String(!p));
+  if(!p){if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null;$('bLoc').setAttribute('aria-pressed','false')}gps('Simulando','sim');$('hint').textContent='Simular: toca el plano donde «estás parado»'}
+  else{gps('GPS apagado','');$('hint').textContent=is3d?'Arrastra para girar · pellizca para zoom':'Arrastra para mover · pellizca para zoom'}
+};
+
+/* ---------- hojas ---------- */
+$('bCap').onclick=()=>{renderChips();openSheet('shCap')};
+function renderChips(){
+  $('chips').innerHTML=LAYERS.map(([k,n])=>`<button data-k="${k}" aria-pressed="${!!on[k]}">${esc(n)}</button>`).join('');
+  $('chips').querySelectorAll('button').forEach(b=>b.onclick=()=>{on[b.dataset.k]=on[b.dataset.k]?0:1;store.set('layers',on);renderChips();draw();if(three)three.build()});
+}
+$('nRec').textContent=vigentes().length;
+const FIL=[['vig','Vigentes'],['venc','Por vencer'],['abierta','Abiertas'],['en ejecución','En ejecución'],['permanente','Permanentes'],['cerrada','Cerradas']];
+let fil='vig';
+const pasa=r=>fil==='vig'?r.estado!=='cerrada':fil==='venc'?(r.estado!=='cerrada'&&daysTo(r.vigencia)<=15):r.estado===fil;
+function renderRecs(){
+  $('fil').innerHTML=FIL.map(([k,n])=>`<button data-f="${esc(k)}" aria-pressed="${k===fil}">${esc(n)} · ${D.recs.filter(r=>{const f0=fil;fil=k;const x=pasa(r);fil=f0;return x}).length}</button>`).join('');
+  $('fil').querySelectorAll('button').forEach(b=>b.onclick=()=>{fil=b.dataset.f;renderRecs()});
+  let l=D.recs.filter(pasa).map(r=>[r,pos?Math.hypot(r.pt[0]-pos[0],r.pt[1]-pos[1]):null]);
+  if(pos)l.sort((a,b)=>a[1]-b[1]);
+  $('recList').innerHTML=(pos?'<div class="sec">Ordenadas por distancia a ti</div>':'<div class="sec">'+l.length+' en la lista</div>')+l.map(([r,d])=>{const dv=daysTo(r.vigencia);return `<button class="rec" data-id="${esc(r.id)}"><span class="dot" style="background:${STC[r.estado]}"></span><span><b>${esc(r.id)}</b> · ${esc(r.titulo)}<br><span class="meta">${esc(RN[r.rajo])} · banco ${esc(r.banco)} · ${esc(r.estado)} · ${esc(r.cliente)}${d!==null?' · '+(d<1000?Math.round(d)+' m':(d/1000).toFixed(1)+' km'):''}</span>${r.estado!=='cerrada'&&dv<=15?`<span class="warn">${dv<0?'vencida':'vence en '+dv+' d'}</span>`:''}</span></button>`}).join('');
+  $('recList').querySelectorAll('.rec').forEach(b=>b.onclick=()=>{const r=D.recs.find(x=>x.id===b.dataset.id);if(r.estado==='cerrada'&&!on.cerradas){on.cerradas=1;store.set('layers',on)}goTo(r);openRec(r.id)});
+}
+$('bRec').onclick=()=>{renderRecs();openSheet('shRec')};
+function goTo(r){if(is3d&&three){three.focus(r.pt)}else{view.x=r.pt[0];view.y=r.pt[1];view.s=Math.max(view.s,1.6);draw()}}
+function openRec(id){
+  const r=D.recs.find(x=>x.id===id),dv=daysTo(r.vigencia);
+  const dist=pos?Math.round(Math.hypot(r.pt[0]-pos[0],r.pt[1]-pos[1])):null;
+  $('det').innerHTML=`<h2><span class="dot" style="background:${STC[r.estado]};margin-right:8px"></span>${esc(r.id)}</h2>
+  <p style="margin:0 0 4px;font-weight:600">${esc(r.titulo)}${r.estado!=='cerrada'&&dv<=15?`<span class="warn">${dv<0?'vencida':'vence en '+dv+' días'}</span>`:''}</p>
+  <dl><dt>Estado</dt><dd>${esc(r.estado)}</dd><dt>Rajo</dt><dd>${esc(RN[r.rajo])}</dd><dt>Tipo</dt><dd>${esc(r.tipo)}</dd><dt>Emitida</dt><dd>${esc(r.emitida)}</dd><dt>Vigente hasta</dt><dd>${esc(r.vigencia)}</dd><dt>Ejecuta</dt><dd>${esc(r.cliente)}</dd><dt>Fase / banco</dt><dd>${esc(r.fase)} / ${esc(r.banco)}</dd><dt>Distancia</dt><dd>${dist===null?'—':esc(dist<1000?dist+' m de ti':(dist/1000).toFixed(1)+' km de ti')}</dd></dl>
+  <p class="small">${esc(r.texto)}</p>
+  <a class="btn" href="pdf/${esc(r.id)}.pdf" target="_blank" rel="noopener">Abrir PDF</a>
+  <button class="btn alt" id="goRec">Ver en el plano</button>`;
+  $('goRec').onclick=()=>{goTo(r);$('shDet').classList.remove('open')};
+  openSheet('shDet');
+}
+
+/* ---------- DXF local ---------- */
+function parseDxf(txt){
+  const L=txt.split(/\r?\n/),out=[];let cur=null,inEnt=false;
+  const lvOf=n=>{n=n.toUpperCase();return n.includes('ROJO')?3:n.includes('NARANJ')?2:n.includes('AMARILL')?1:n.includes('VERDE')?0:null};
+  const flush=()=>{if(cur&&cur.pts.length>1)out.push({lv:lvOf(cur.layer),z:cur.z,pts:cur.pts,closed:cur.closed});cur=null};
+  for(let i=0;i<L.length-1;i+=2){const c=L[i].trim(),v=L[i+1].trim();
+    if(c==='2'&&v==='ENTITIES')inEnt=true; if(!inEnt)continue;
+    if(c==='0'){if(v==='VERTEX'&&cur&&cur.poly){cur.vx=1;continue}flush();if(v==='LWPOLYLINE'||v==='POLYLINE'||v==='LINE')cur={layer:'',z:0,pts:[],closed:false,poly:v==='POLYLINE',x:null};continue}
+    if(!cur)continue;
+    if(c==='8')cur.layer=v;else if(c==='38')cur.z=+v;else if(c==='70'&&!cur.vx)cur.closed=(+v&1)===1;
+    else if(c==='10'||c==='11')cur.x=+v;else if((c==='20'||c==='21')&&cur.x!==null){if(!(cur.poly&&!cur.vx))cur.pts.push([cur.x,+v]);cur.x=null}else if(c==='30'&&cur.vx)cur.z=+v}
+  flush();return out;
+}
+$('fDxf').onchange=async e=>{
+  let n=0;for(const f of e.target.files){const ent=parseDxf(await f.text());ent.forEach(l=>l.bb=bbox(l.pts));loaded=loaded.concat(ent);n+=ent.length}
+  on.dxf=1;$('dxfMsg').textContent=n+' líneas cargadas desde '+e.target.files.length+' archivo(s). Quedan solo en este equipo.';
+  if(loaded.length){const [a,b,c,d]=bbox(loaded.flatMap(l=>[[l.bb[0],l.bb[2]],[l.bb[1],l.bb[3]]]));view={x:(a+b)/2,y:(c+d)/2,s:Math.min(W/(b-a||1),H/(d-c||1))*0.9}}
+  draw();if(three)three.build();
+};
+
+/* ---------- 3D ---------- */
+$('b3d').onclick=()=>{
+  if(!window.THREE){toast('El 3D todavía está cargando; intenta en unos segundos');return}
+  is3d=!is3d;$('b3d').setAttribute('aria-pressed',String(is3d));$('l3d').textContent=is3d?'Ver 2D':'Ver 3D';
+  cv.style.display=is3d?'none':'block';$('v3').style.display=is3d?'block':'none';
+  $('hint').textContent=(mode==='sim'?'Simular: toca el plano donde «estás parado» · ':'')+(is3d?'Arrastra para girar · pellizca para zoom':'Arrastra para mover · pellizca para zoom');
+  if(is3d){if(!three)three=init3d();three.resize();three.build();three.center(pit)}else draw();
+};
+function init3d(){
+  const T=THREE,el=$('v3');
+  const ren=new T.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(2,window.devicePixelRatio||1));el.appendChild(ren.domElement);
+  const sc=new T.Scene(),cam=new T.PerspectiveCamera(50,1,5,40000),grp=new T.Group();sc.add(grp);
+  const zt=3200,EX=1.5;
+  const V=(x,y,z)=>new T.Vector3(x,(z-zt)*EX,-y);
+  let tgt=new T.Vector3(0,-400,0),rad=12000,th=0.35,ph=0.55;
+  const place=()=>{cam.position.set(tgt.x+rad*Math.sin(ph)*Math.sin(th),tgt.y+rad*Math.cos(ph),tgt.z+rad*Math.sin(ph)*Math.cos(th));cam.lookAt(tgt);ren.render(sc,cam)};
+  function lines(list,colOf,zf,closedOf){
+    const byCol={};
+    for(const l of list){const col=colOf(l);(byCol[col]=byCol[col]||[]);const arr=byCol[col];const pts=l.pts;const n=pts.length,cl=closedOf(l);
+      for(let i=1;i<n+(cl?1:0);i++){const a=pts[i-1],b=pts[i%n];arr.push(a[0],(zf(l,a)-zt)*EX,-a[1],b[0],(zf(l,b)-zt)*EX,-b[1])}}
+    for(const col in byCol){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(byCol[col],3));grp.add(new T.LineSegments(g,new T.LineBasicMaterial({color:col})))}
+  }
+  let me=null,cones=[];
+  const rc=new T.Raycaster();
+  function pick(px,py){
+    const b=el.getBoundingClientRect();const ndc=new T.Vector2(((px-b.left)/b.width)*2-1,-((py-b.top)/b.height)*2+1);rc.setFromCamera(ndc,cam);
+    if(mode!=='sim'){const hit=rc.intersectObjects(cones);if(hit.length)openRec(hit[0].object.userData.id);else toast('Activa «Simular» para elegir dónde estás');return}
+    const o=rc.ray.origin,d=rc.ray.direction;let h=2850,loc=null;
+    for(let k=0;k<7;k++){const Y=(h-zt)*EX;if(Math.abs(d.y)<1e-6)return;const t=(Y-o.y)/d.y;if(t<0)return;const P=o.clone().addScaledVector(d,t);loc=[P.x,-P.z];h=zOf(loc)}
+    setPos(loc,4);
+  }
+  const zCache=new Map(); const zp=p=>{const k=Math.round(p[0]/10)+','+Math.round(p[1]/10);if(!zCache.has(k))zCache.set(k,zOf(p));return zCache.get(k)};
+  const api={
+    build(){while(grp.children.length)grp.remove(grp.children[0]);cones=[];
+      const dark=document.documentElement.dataset.theme==='dark'||(document.documentElement.dataset.theme!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
+      sc.background=new T.Color(dark?0x1d2125:0xeef1f3);
+      if(on.topo)lines(D.bancos,()=>dark?'#4f575e':'#a3acb4',(l)=>l.z,()=>1);
+      if(on.riesgo)lines(D.lineas.filter(l=>l.lv>0),l=>LVC[l.lv],(l)=>l.z+2,()=>0);
+      const zs=D.poligonos.filter(z=>z.capa==='caida'?on.caida:on.zonas);
+      if(zs.length)lines(zs,z=>LVC[z.lv],(l,p)=>zp(p)+4,()=>1);
+      if(on.controles){lines(D.exclusiones,()=>'#e8251a',(l,p)=>zp(p)+5,()=>1);lines(D.pretiles,()=>'#2f6fd6',(l,p)=>zp(p)+4,()=>0);
+        for(const r of D.radares){const m=new T.Mesh(new T.ConeGeometry(25,60,4),new T.MeshBasicMaterial({color:dark?0xeef1f3:0x0f1215}));m.position.copy(V(r.pt[0],r.pt[1],zp(r.pt)+40));grp.add(m)}}
+      if(on.dxf&&loaded.length)lines(loaded,l=>l.lv==null?'#7a4fd6':LVC[l.lv],(l)=>l.z||zt,l=>l.closed);
+      for(const r of D.recs){if(r.estado==='cerrada'?!on.cerradas:!on.recs)continue;const m=new T.Mesh(new T.ConeGeometry(22,60,12),new T.MeshBasicMaterial({color:STC[r.estado]}));m.position.copy(V(r.pt[0],r.pt[1],r.banco)).add(new T.Vector3(0,40,0));m.rotation.x=Math.PI;m.userData.id=r.id;grp.add(m);cones.push(m)}
+      me=null;api.mark();
+    },
+    mark(){if(me){grp.remove(me);me=null}if(pos){me=new T.Mesh(new T.SphereGeometry(22,16,12),new T.MeshBasicMaterial({color:0x2f6fd6}));me.position.copy(V(pos[0],pos[1],zOf(pos))).add(new T.Vector3(0,22,0));grp.add(me)}ren.render(sc,cam)},
+    center(id){const r=D.rajos.find(x=>x.id===id);if(r){tgt.set(r.c[0],(r.zbot+150-zt)*EX,-r.c[1]);rad=id==='S'?5200:3600}else{tgt.set(0,-400,0);rad=12000}place()},
+    focus(p){tgt.set(p[0],(zOf(p)-zt)*EX,-p[1]);rad=900;place()},
+    resize(){const r=st.getBoundingClientRect();ren.setSize(r.width,r.height);cam.aspect=r.width/r.height;cam.updateProjectionMatrix();place()}
+  };
+  const P=new Map();let ld=0,mv=0;
+  el.addEventListener('pointerdown',e=>{el.setPointerCapture(e.pointerId);P.set(e.pointerId,[e.clientX,e.clientY]);ld=0;mv=P.size===1?0:99});
+  el.addEventListener('pointermove',e=>{if(!P.has(e.pointerId))return;const pv=P.get(e.pointerId);P.set(e.pointerId,[e.clientX,e.clientY]);mv+=Math.abs(e.clientX-pv[0])+Math.abs(e.clientY-pv[1]);
+    if(P.size===1){th-=(e.clientX-pv[0])*0.008;ph=Math.max(0.12,Math.min(1.5,ph-(e.clientY-pv[1])*0.008))}
+    else{const [a,b]=[...P.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(ld)rad=Math.max(200,Math.min(20000,rad*ld/d));ld=d}
+    place()});
+  const u=e=>{const was=P.has(e.pointerId);P.delete(e.pointerId);ld=0;if(was&&P.size===0&&mv<8&&e.type==='pointerup')pick(e.clientX,e.clientY)};
+  el.addEventListener('pointerup',u);el.addEventListener('pointercancel',u);
+  el.addEventListener('wheel',e=>{e.preventDefault();rad=Math.max(200,Math.min(20000,rad*(e.deltaY>0?1.12:0.89)));place()},{passive:false});
+  return api;
+}
+renderChips();
+$('atit').textContent='¿Dónde estás?';$('asub').textContent='Toca «Ubicarme» en terreno, o «Simular» y luego un punto del plano';
+resize();
+}
+}
+</script>
+</body>
+</html>
