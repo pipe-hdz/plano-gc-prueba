@@ -95,6 +95,8 @@ dl{display:grid;grid-template-columns:8.5em 1fr;gap:4px 10px;margin:8px 0;font-s
 .btn.alt{background:none;color:var(--ink);border:1px solid var(--line)}
 .sec{font:600 12px system-ui;color:var(--mut);margin:14px 0 6px}
 .small{font-size:12.5px;color:var(--mut)}
+.sim{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;font-size:12.5px}
+.sim i{display:inline-block;width:20px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-2px}.sim i.ln{height:4px;vertical-align:3px}
 </style>
 <nav class="bar" aria-label="Acciones">
   <button id="bLoc" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Ubicarme</button>
@@ -108,6 +110,17 @@ dl{display:grid;grid-template-columns:8.5em 1fr;gap:4px 10px;margin:8px 0;font-s
   <button class="x" data-close aria-label="Cerrar">×</button>
   <h2>Capas</h2>
   <div class="chips" id="chips"></div>
+  <div class="sec">Simbología</div>
+  <div class="sim">
+    <span><i style="background:#e8251a33;border:2px dashed #e8251a"></i>Zona fallada / buttress</span>
+    <span><i style="background:#6b748040;border:1.5px solid currentColor"></i>Bancos saturados</span>
+    <span><i style="border:2px solid #7b2fd6"></i>Exclusión de excavación</span>
+    <span><i class="ln" style="background:#1f4fd6"></i>Pretil de segregación</span>
+    <span><i class="ln" style="background:#e016c8"></i>Cierre físico</span>
+    <span><b>★</b>&nbsp;Alerta geotécnica del mes</span>
+    <span><b>▲</b>&nbsp;Radar</span>
+    <span><i style="background:var(--ramp);border:1.5px solid var(--mut)"></i>Rampa</span>
+  </div>
   <div class="sec">Cargar tus propios DXF (se procesan en este equipo, no se suben a ningún lado)</div>
   <label class="btn alt" for="fDxf">Elegir archivos DXF</label>
   <input type="file" id="fDxf" accept=".dxf" multiple hidden>
@@ -201,14 +214,14 @@ const toLocal=(lat,lon)=>[(lon-LON0)*KX,(lat-LAT0)*KY];
 $('org').textContent=LAT0.toFixed(5)+', '+LON0.toFixed(5);
 const RN={}; D.rajos.forEach(r=>RN[r.id]=r.nombre);
 const bbox=pts=>{let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const [x,y] of pts){if(x<a)a=x;if(x>b)b=x;if(y<c)c=y;if(y>d)d=y}return [a,b,c,d]};
-for(const r of D.rampas){r.pp=r.poly}
-for(const arr of [D.crestas,D.lineas_dib,D.lineas,D.poligonos,D.exclusiones,D.pretiles,D.rampas]) for(const o of arr) o.bb=bbox(o.pts||o.poly);
-for(const r of D.rampas) r.bbp=bbox(r.poly);
-const nSeg=D.lineas_dib.reduce((s,b)=>s+b.pts.length,0)+D.lineas.reduce((s,l)=>s+l.pts.length,0)+D.crestas.reduce((s,l)=>s+l.pts.length,0);
-const CR={};for(const c of D.crestas)(CR[c.rajo]=CR[c.rajo]||[]).push(c);for(const k in CR)CR[k].sort((a,b)=>b.z-a.z);
-const nBan=D.rajos.reduce((s,r)=>s+new Set(CR[r.id].map(c=>c.z)).size,0);
+for(const arr of [D.lineas_dib,D.lineas,D.poligonos,D.exclusiones,D.pretiles,D.rampas,D.cierres]) for(const o of arr) o.bb=bbox(o.pts);
+const nSeg=D.lineas_dib.reduce((s,b)=>s+b.pts.length,0)+D.lineas.reduce((s,l)=>s+l.pts.length,0);
+for(const g of D.grillas){const s=atob(g.b64);const a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);g.a=a;g.b64=null}
+const nBan=D.rajos.reduce((s,r)=>s+r.nb,0);
 
-const LAYERS=[['topo','Curvas por banco'],['riesgo','Líneas de riesgo'],['zonas','Zonas de riesgo'],['caida','Caída de roca'],['controles','Exclusión, pretiles, radares'],['recs','Recomendaciones vigentes'],['cerradas','Recomendaciones cerradas'],['dxf','DXF cargados']];
+
+
+const LAYERS=[['topo','Topografía: bancos, rampas, fases'],['riesgo','Líneas de riesgo'],['zonas','Zonas: fallada, buttress, saturados'],['caida','Caída de roca'],['controles','Exclusión, pretiles, cierres, alertas, radares'],['recs','Recomendaciones vigentes'],['cerradas','Recomendaciones cerradas'],['dxf','DXF cargados']];
 const on=Object.assign({topo:1,riesgo:1,zonas:1,caida:1,controles:1,recs:1,cerradas:0,dxf:1},store.get('layers',{}));
 let loaded=[], pos=null, acc=0, mode=null, watch=null, is3d=false, three=null, follow=0;
 
@@ -217,22 +230,18 @@ const inPoly=(p,poly)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=
 const inBB=(p,bb,m=0)=>p[0]>=bb[0]-m&&p[0]<=bb[1]+m&&p[1]>=bb[2]-m&&p[1]<=bb[3]+m;
 const dSeg=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)};
 const dLine=(p,pts,closed)=>{let m=1e9;for(let i=1;i<pts.length;i++){const d=dSeg(p,pts[i-1],pts[i]);if(d<m)m=d}if(closed){const d=dSeg(p,pts[pts.length-1],pts[0]);if(d<m)m=d}return m};
-function bancoDe(p){
-  // la cresta mas profunda que te contiene: estas en la berma/piso de ese banco (cota de cresta - 15)
-  for(const rid in CR){let deep=null;for(const c of CR[rid]){if(deep!==null&&c.z<deep-0.1&&!(inBB(p,c.bb)))continue;if(inBB(p,c.bb)&&inPoly(p,c.pts)){if(deep===null||c.z<deep)deep=c.z}}
-    if(deep!==null)return [deep-D.dz,0,rid]}
-  return [null,1e9,null]}
-function rampaDe(p){for(const r of D.rampas){if(!inBB(p,r.bbp))continue;if(inPoly(p,r.poly)){let bi=0,bd=1e9;r.pts.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<bd){bd=d;bi=i}});return {r,z:r.z[bi]}}}return null}
+function bancoDe(p){for(const g of D.grillas){const i=Math.round((p[0]-g.x0)/g.d),j=Math.round((p[1]-g.y0)/g.d);if(i<0||j<0||i>=g.nx||j>=g.ny)continue;const k=g.a[j*g.nx+i];if(k)return [g.ztop-g.dz*k,0,g.rajo]}return [null,1e9,null]}
+function rampaDe(p){for(const r of D.rampas){if(!inBB(p,r.bb,r.w))continue;let bd=1e9,bi=0;for(let i=1;i<r.pts.length;i++){const d=dSeg(p,r.pts[i-1],r.pts[i]);if(d<bd){bd=d;bi=i}}if(bd<=r.w/2)return {r,z:r.z[bi]}}return null}
 function zOf(p){const rp=rampaDe(p);if(rp)return rp.z;const [z]=bancoDe(p);return z===null?D.rajos[0].ztop:z}
 const vigentes=()=>D.recs.filter(r=>r.estado!=='cerrada');
 function evaluar(p){
   const [bz,bd,rj]=bancoDe(p);
+  for(const e of D.exclusiones) if(inBB(p,e.bb)&&inPoly(p,e.pts)) return {lv:4,why:[e.nombre,e.nota],banco:bz,rajo:rj};
   if(bz===null) return {lv:-1,why:['Fuera de los rajos'],banco:null,rajo:null};
   const rp=rampaDe(p);
-  for(const e of D.exclusiones) if(inBB(p,e.bb)&&inPoly(p,e.pts)) return {lv:4,why:[e.nombre],banco:bz,rajo:rj};
   let lv=0,why=[];
-  for(const z of D.poligonos) if(z.capa==='riesgo'&&inBB(p,z.bb)&&inPoly(p,z.pts)){if(z.lv>lv)lv=z.lv;why.push(z.nombre)}
-  for(const z of D.poligonos) if(z.capa==='caida'&&inBB(p,z.bb)&&inPoly(p,z.pts)) why.push(z.nombre);
+  for(const z of D.poligonos) if(z.capa==='fallada'&&inBB(p,z.bb)&&inPoly(p,z.pts)){if(z.lv>lv)lv=z.lv;why.push(z.nombre)}
+  for(const z of D.poligonos) if(z.capa!=='fallada'&&inBB(p,z.bb)&&inPoly(p,z.pts)) why.push(z.nombre);
   let near=null,nd=1e9;
   for(const l of D.lineas.concat(loaded.filter(l=>l.lv!=null))){if(l.bb&&!inBB(p,l.bb,25))continue;const d=dLine(p,l.pts);if(d<nd){nd=d;near=l}}
   if(near&&nd<20){if(near.lv>lv)lv=near.lv;why.push('a '+Math.round(nd)+' m de cresta nivel '+LVN[near.lv].toLowerCase())}
@@ -243,39 +252,50 @@ function evaluar(p){
 /* ---------- 2D ---------- */
 const st=$('stage'), cv=$('c2'), cx=cv.getContext('2d');
 let W=0,H=0,dpr=1, view=store.get('view',null), pit=store.get('pit','*');
-function fitTo(id){const pts=[];for(const b of D.crestas)if(id==='*'||b.rajo===id)pts.push([b.bb[0],b.bb[2]],[b.bb[1],b.bb[3]]);const [a,b,c,d]=bbox(pts);view={x:(a+b)/2,y:(c+d)/2,s:Math.min(W/(b-a),H/(d-c))*0.88};store.set('view',view)}
+function fitTo(id){const pts=[];for(const b of D.rajos)if(id==='*'||b.id===id)pts.push([b.bb[0],b.bb[2]],[b.bb[1],b.bb[3]]);const [a,b,c,d]=bbox(pts);view={x:(a+b)/2,y:(c+d)/2,s:Math.min(W/(b-a),H/(d-c))*0.88};store.set('view',view)}
 const S=(x,y)=>[W/2+(x-view.x)*view.s,H/2-(y-view.y)*view.s];
 const Wd=(sx,sy)=>[view.x+(sx-W/2)/view.s,view.y-(sy-H/2)/view.s];
 const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
 const css=n=>{probe.style.color='var('+n+')';return getComputedStyle(probe).color};
-let hatch=null;
+let hatch=null,dots=null,dotsR=null;
+function mkDots(col){const c=document.createElement('canvas');c.width=c.height=7;const g=c.getContext('2d');g.fillStyle=col;g.fillRect(1,1,1.3,1.3);g.fillRect(4.5,4.5,1.3,1.3);return cx.createPattern(c,'repeat')}
+function star(x,y,r){cx.beginPath();for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,q=i%2?r*0.45:r;cx.lineTo(x+q*Math.cos(a),y+q*Math.sin(a))}cx.closePath();cx.fillStyle='#0f1215';cx.fill();cx.strokeStyle='#fff';cx.lineWidth=1.2;cx.stroke()}
 function mkHatch(){const c=document.createElement('canvas');c.width=c.height=10;const g=c.getContext('2d');g.strokeStyle='#e8251a';g.lineWidth=2;g.beginPath();g.moveTo(0,10);g.lineTo(10,0);g.stroke();return cx.createPattern(c,'repeat')}
 let VB=[0,0,0,0];
 const vis=bb=>!(bb[1]<VB[0]||bb[0]>VB[1]||bb[3]<VB[2]||bb[2]>VB[3]);
-function path(pts,closed){cx.beginPath();const step=view.s<0.08?4:view.s<0.18?2:1;for(let i=0;i<pts.length;i+=step){const [x,y]=S(pts[i][0],pts[i][1]);i?cx.lineTo(x,y):cx.moveTo(x,y)}if(!closed){const p=pts[pts.length-1];const [x,y]=S(p[0],p[1]);cx.lineTo(x,y)}else cx.closePath()}
+function path(pts,closed){cx.beginPath();add(pts,closed)}
+function add(pts,closed){const step=view.s<0.08?4:view.s<0.18?2:1;for(let i=0;i<pts.length;i+=step){const [x,y]=S(pts[i][0],pts[i][1]);i?cx.lineTo(x,y):cx.moveTo(x,y)}if(!closed){const p=pts[pts.length-1];const [x,y]=S(p[0],p[1]);cx.lineTo(x,y)}else cx.closePath()}
 let raf=0; const draw=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;paint()})};
 function paint(){
   if(is3d)return; const t0=performance.now();
   cx.setTransform(dpr,0,0,dpr,0,0); cx.clearRect(0,0,W,H);
   const a=Wd(0,0),b=Wd(W,H); VB=[a[0],b[0],b[1],a[1]];
   const ink=css('--ink'); let nd=0;
-  for(const z of D.poligonos){ if(!(z.capa==='caida'?on.caida:on.zonas)||!vis(z.bb))continue; path(z.pts,1); cx.fillStyle=LVC[z.lv]+(z.capa==='caida'?'30':'2a'); cx.fill(); cx.setLineDash(z.capa==='caida'?[2,4]:[8,5]); cx.strokeStyle=LVC[z.lv]; cx.lineWidth=z.capa==='caida'?1.5:2; cx.stroke(); cx.setLineDash([]) }
+  dots=dots||mkDots('#6b7480'); dotsR=dotsR||mkDots('#e8251a'); hatch=hatch||mkHatch();
+  for(const z of D.poligonos){ if(!(z.capa==='caida'?on.caida:on.zonas)||!vis(z.bb))continue; path(z.pts,1);
+    if(z.capa==='caida'){cx.fillStyle=LVC[z.lv]+'30';cx.fill();cx.setLineDash([2,4]);cx.strokeStyle=LVC[z.lv];cx.lineWidth=1.5;cx.stroke()}
+    else if(z.capa==='saturado'){cx.fillStyle='#6b748026';cx.fill();cx.fillStyle=dots;cx.fill();cx.strokeStyle=ink;cx.lineWidth=1.3;cx.stroke()}
+    else{cx.fillStyle='#e8251a1f';cx.fill();cx.fillStyle=dotsR;cx.fill();cx.setLineDash([7,4]);cx.strokeStyle='#e8251a';cx.lineWidth=z.capa==='fallada'?2.2:1.4;cx.stroke()}
+    cx.setLineDash([]) }
   if(on.topo){
-    for(const r of D.rampas){if(!vis(r.bbp))continue;path(r.poly,1);cx.fillStyle=css('--ramp');cx.fill();cx.strokeStyle=css('--topo');cx.lineWidth=1;cx.stroke()}
-    const tc=css('--topo'),tp=css('--toe');cx.fillStyle=css('--mut');cx.font='500 11px system-ui';
-    for(const t of ['p','c'])D.lineas_dib.forEach((b,i)=>{if(b.t!==t||!vis(b.bb))return;if(t==='p'&&view.s<0.25)return;cx.strokeStyle=t==='c'?tc:tp;cx.lineWidth=t==='c'?(view.s>0.3?1.1:0.6):0.8;path(b.pts);cx.stroke();nd++;
-      if(t==='c'&&b.pts.length>30&&view.s>0.35&&(view.s>0.9||b.z%60===0)){const p=b.pts[(i*23)%b.pts.length];const [x,y]=S(p[0],p[1]);cx.fillText(b.z,x+3,y-3)}})
-    if(view.s>0.25){cx.font='600 11px system-ui';cx.fillStyle=css('--ink');for(const r of D.rampas){const p=r.pts[Math.floor(r.pts.length*0.15)];const [x,y]=S(p[0],p[1]);cx.fillText(r.id,x+6,y)}}
+    cx.lineJoin='round';cx.lineCap='round';
+    for(const r of D.rampas){if(!vis(r.bb))continue;path(r.pts);cx.strokeStyle=css('--mut');cx.lineWidth=Math.max(2.6,r.w*view.s+1.6);cx.stroke();cx.strokeStyle=css('--ramp');cx.lineWidth=Math.max(1.4,r.w*view.s);cx.stroke()}
+    const tc=css('--topo'),tp=css('--toe');
+    for(const t of ['p','c']){if(t==='p'&&view.s<0.25)continue;cx.beginPath();for(const b of D.lineas_dib){if(b.t!==t||!vis(b.bb))continue;add(b.pts);nd++}cx.strokeStyle=t==='c'?tc:tp;cx.lineWidth=t==='c'?(view.s>0.3?1.1:0.6):0.8;cx.stroke()}
+    if(view.s>0.35){cx.fillStyle=css('--mut');cx.font='500 11px system-ui';D.lineas_dib.forEach((b,i)=>{if(b.t!=='c'||b.pts.length<12||!vis(b.bb))return;if(view.s<=0.9&&b.z%60!==0)return;const p=b.pts[(i*23)%b.pts.length];const [x,y]=S(p[0],p[1]);if(x>0&&y>0&&x<W&&y<H)cx.fillText(b.z,x+3,y-3)})}
+    if(view.s>0.2){cx.font='600 11px system-ui';cx.fillStyle=ink;for(const r of D.rampas){const p=r.pts[Math.floor(r.pts.length*0.12)];const [x,y]=S(p[0],p[1]);cx.fillText(r.id,x+6,y)}}
   }
-  if(on.riesgo){cx.lineCap='round';const lw=Math.max(1.4,Math.min(6,view.s*4));for(const lv of [0,1,2,3])for(const l of D.lineas){if(l.lv!==lv||!vis(l.bb))continue;if(lv===0&&view.s<0.12)continue;cx.lineWidth=lv===0?Math.max(0.8,lw*0.45):lw;path(l.pts);cx.strokeStyle=LVC[l.lv];cx.stroke();nd++}}
+  if(on.riesgo){cx.lineCap='round';const lw=Math.max(0.9,Math.min(5,view.s*3.2));for(const lv of [0,1,2,3]){cx.beginPath();for(const l of D.lineas){if(l.lv!==lv||!vis(l.bb))continue;add(l.pts);nd++}cx.lineWidth=lv>=2?lw*1.15:lw;cx.strokeStyle=LVC[lv];cx.stroke()}}
   if(on.dxf) for(const l of loaded){path(l.pts,l.closed);cx.strokeStyle=l.lv==null?'#7a4fd6':LVC[l.lv];cx.lineWidth=l.lv==null?1:3;cx.stroke()}
   if(on.controles){
-    hatch=hatch||mkHatch();
-    for(const e of D.exclusiones){if(!vis(e.bb))continue;path(e.pts,1);cx.fillStyle=hatch;cx.fill();cx.strokeStyle='#e8251a';cx.lineWidth=2.5;cx.stroke()}
-    for(const p of D.pretiles){if(!vis(p.bb))continue;path(p.pts);cx.setLineDash([10,6]);cx.strokeStyle='#2f6fd6';cx.lineWidth=3;cx.stroke();cx.setLineDash([])}
+    for(const e of D.exclusiones){if(!vis(e.bb))continue;path(e.pts,1);cx.fillStyle='#7b2fd612';cx.fill();cx.strokeStyle='#7b2fd6';cx.lineWidth=2.2;cx.stroke()}
+    cx.beginPath();for(const p of D.pretiles){if(vis(p.bb))add(p.pts)}cx.strokeStyle='#1f4fd6';cx.lineWidth=Math.max(2,Math.min(4,view.s*3));cx.stroke();
+    cx.beginPath();for(const p of D.cierres){if(vis(p.bb))add(p.pts)}cx.strokeStyle='#e016c8';cx.lineWidth=Math.max(2.5,Math.min(5,view.s*4));cx.stroke();
     cx.font='600 11px system-ui';
     for(const r of D.radares){const [rx,ry]=S(...r.pt);cx.fillStyle=ink;cx.beginPath();cx.moveTo(rx,ry-10);cx.lineTo(rx+8,ry+6);cx.lineTo(rx-8,ry+6);cx.closePath();cx.fill();if(view.s>0.12)cx.fillText(r.id,rx+10,ry+4)}
+    for(const a of D.alertas){const [ax,ay]=S(...a.pt);star(ax,ay,view.s<0.12?7:10)}
   }
+  if(on.topo&&view.s>0.045){cx.font='700 '+(view.s>0.3?15:12)+'px system-ui';cx.fillStyle=ink;cx.textAlign='center';for(const f of D.fases){const [x,y]=S(...f.pt);cx.fillText(f.id,x,y+4)}cx.textAlign='start'}
   const pr=view.s<0.12?0.7:1;
   for(const r of D.recs){
     if(r.estado==='cerrada'?!on.cerradas:!on.recs)continue;
@@ -323,7 +343,7 @@ function tap(sx,sy){
 function setPos(p,a){
   pos=p;acc=a;const ev=evaluar(p);
   $('alert').dataset.lv=ev.lv;$('alv').style.background=ev.lv<0?'transparent':ev.lv<4?LVC[ev.lv]:'repeating-linear-gradient(45deg,#fff 0 4px,#e8251a 4px 8px)';
-  $('atit').textContent=ev.lv<0?'Fuera de los rajos':(ev.lv===4?'ZONA DE EXCLUSIÓN':'Riesgo '+LVN[ev.lv])+' · '+RN[ev.rajo]+' · banco '+ev.banco;
+  $('atit').textContent=ev.lv<0?'Fuera de los rajos':(ev.lv===4?'EXCLUSIÓN DE EXCAVACIÓN':'Riesgo '+LVN[ev.lv])+(ev.rajo?' · '+RN[ev.rajo]+' · banco '+ev.banco:'');
   const cerca=vigentes().map(r=>[r,Math.hypot(r.pt[0]-p[0],r.pt[1]-p[1])]).filter(x=>x[1]<150).sort((a,b)=>a[1]-b[1]);
   $('asub').textContent=(ev.why.length?ev.why.join(' · '):'Fuera de zonas especiales')+(cerca.length?' · '+cerca.length+' recomendación(es) a menos de 150 m':'')+(a>15?' · precisión ±'+Math.round(a)+' m':'');
   if(three)three.mark(); draw();
@@ -439,8 +459,8 @@ function init3d(){
         const rz=[];for(const r of D.rampas){for(let i=1;i<r.pts.length;i++){const a=r.pts[i-1],b=r.pts[i];rz.push(a[0],(r.z[i-1]-zt)*EX+1,-a[1],b[0],(r.z[i]-zt)*EX+1,-b[1])}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(rz,3));grp.add(new T.LineSegments(g,new T.LineBasicMaterial({color:dark?0xd5dbe0:0x2a3036})))}
       if(on.riesgo)lines(D.lineas.filter(l=>l.lv>0),l=>LVC[l.lv],(l)=>l.z+1.5,()=>0);
       const zs=D.poligonos.filter(z=>z.capa==='caida'?on.caida:on.zonas);
-      if(zs.length)lines(zs,z=>LVC[z.lv],(l,p)=>zp(p)+4,()=>1);
-      if(on.controles){lines(D.exclusiones,()=>'#e8251a',(l,p)=>zp(p)+5,()=>1);lines(D.pretiles,()=>'#2f6fd6',(l,p)=>zp(p)+4,()=>0);
+      if(zs.length)lines(zs,z=>z.capa==='caida'?LVC[z.lv]:z.capa==='saturado'?(dark?'#aab3bb':'#4a5157'):'#e8251a',(l,p)=>zp(p)+4,()=>1);
+      if(on.controles){lines(D.exclusiones,()=>'#7b2fd6',(l,p)=>zp(p)+5,()=>1);lines(D.pretiles,()=>'#1f4fd6',(l,p)=>zp(p)+4,()=>0);lines(D.cierres,()=>'#e016c8',(l,p)=>zp(p)+5,()=>0);
         for(const r of D.radares){const m=new T.Mesh(new T.ConeGeometry(25,60,4),new T.MeshBasicMaterial({color:dark?0xeef1f3:0x0f1215}));m.position.copy(V(r.pt[0],r.pt[1],zp(r.pt)+40));grp.add(m)}}
       if(on.dxf&&loaded.length)lines(loaded,l=>l.lv==null?'#7a4fd6':LVC[l.lv],(l)=>l.z||zt,l=>l.closed);
       for(const r of D.recs){if(r.estado==='cerrada'?!on.cerradas:!on.recs)continue;const m=new T.Mesh(new T.ConeGeometry(22,60,12),new T.MeshBasicMaterial({color:STC[r.estado]}));m.position.copy(V(r.pt[0],r.pt[1],r.banco)).add(new T.Vector3(0,40,0));m.rotation.x=Math.PI;m.userData.id=r.id;grp.add(m);cones.push(m)}
